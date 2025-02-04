@@ -1,0 +1,26 @@
+# Build artifacts
+/build/
+obj_dir/
+*.o
+*.d
+*.elf
+*.bin
+*.hex
+*.vcd
+*.fst
+
+# Verilator
+verilator.log
+*.dat
+
+# yosys
+*.json.bak
+synth_*.json
+*.stat
+
+# Python venv (only if needed for tooling)
+.venv/
+
+# Editor / OS
+.DS_Store
+*.swp
