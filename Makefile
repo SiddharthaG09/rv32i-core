@@ -78,6 +78,18 @@ smoke:
 	./$(BUILD)/obj_smoke/Vsmoke
 
 # ===========================================================================
+# Golden ISS unit tests (host C++; no Verilator)
+# ===========================================================================
+CXX      ?= c++
+CXXFLAGS ?= -O2 -std=c++17 -Wall -Wextra
+
+.PHONY: iss-test
+iss-test:
+	@mkdir -p $(BUILD)
+	$(CXX) $(CXXFLAGS) $(TB_DIR)/iss.cpp $(TB_DIR)/iss_test.cpp -o $(BUILD)/iss_test
+	./$(BUILD)/iss_test
+
+# ===========================================================================
 # Clean
 # ===========================================================================
 .PHONY: clean
