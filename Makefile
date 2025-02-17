@@ -29,6 +29,7 @@ BUILD     := build
 # Package must come first for Verilator/yosys ordering.
 PKG       := $(RTL_DIR)/rv32i_pkg.sv
 CORE_RTL  := $(PKG) \
+             $(RTL_DIR)/datapath_util.sv \
              $(RTL_DIR)/regfile.sv \
              $(RTL_DIR)/alu.sv \
              $(RTL_DIR)/imm_gen.sv \
@@ -88,6 +89,68 @@ iss-test:
 	@mkdir -p $(BUILD)
 	$(CXX) $(CXXFLAGS) $(TB_DIR)/iss.cpp $(TB_DIR)/iss_test.cpp -o $(BUILD)/iss_test
 	./$(BUILD)/iss_test
+
+# ===========================================================================
+# Test-program build rules (asm + C -> ELF -> Verilog hex)
+# ===========================================================================
+CRT0   := $(TEST_DIR)/common/crt0.S
+LDLIB  := $(TEST_DIR)/common/link.ld
+COMMON_DEPS := $(CRT0) $(LDLIB)
+
+# A pure-asm test needs no crt0 (it provides its own _start at .text.init).
+$(BUILD)/asm/%.elf: $(TEST_DIR)/asm/%.S $(LDLIB)
+	@mkdir -p $(@D)
+	$(RVCC) $(RVARCH) -nostdlib -ffreestanding -Wl,--no-warn-rwx-segments \
+	    -T $(LDLIB) $< -o $@
+
+# A C test is linked with crt0 + libgcc (for __mulsi3 etc.).
+$(BUILD)/c/%.elf: $(TEST_DIR)/c/%.c $(COMMON_DEPS)
+	@mkdir -p $(@D)
+	$(RVCC) $(RVCFLAGS) -Wl,--no-warn-rwx-segments -T $(LDLIB) \
+	    $(CRT0) $< -lgcc -o $@
+
+# ELF -> Verilog hex image for the testbench loader.
+$(BUILD)/%.hex: $(BUILD)/%.elf
+	$(RVOBJCOPY) -O verilog $< $@
+
+# ===========================================================================
+# Single-cycle lockstep testbench
+# ===========================================================================
+TB_SINGLE_BIN := $(BUILD)/obj_single/Vcore_single
+SINGLE_RTL    := $(PKG) $(RTL_DIR)/datapath_util.sv $(RTL_DIR)/regfile.sv \
+                 $(RTL_DIR)/alu.sv $(RTL_DIR)/imm_gen.sv $(RTL_DIR)/control.sv \
+                 $(RTL_DIR)/core_single.sv
+
+$(TB_SINGLE_BIN): $(SINGLE_RTL) $(TB_DIR)/tb_single.cpp $(TB_DIR)/iss.cpp \
+                  $(TB_DIR)/iss.h $(TB_DIR)/memory.h $(TB_DIR)/lockstep.h
+	@mkdir -p $(BUILD)/obj_single
+	$(VERILATOR) -Wall -Wno-fatal -Wno-DECLFILENAME --cc --exe --build -O3 \
+	    -CFLAGS "-O2 -std=c++17 -I$(abspath $(TB_DIR))" \
+	    --x-assign 0 --x-initial 0 \
+	    -Mdir $(BUILD)/obj_single --top-module core_single -o Vcore_single \
+	    $(SINGLE_RTL) \
+	    $(abspath $(TB_DIR)/tb_single.cpp) $(abspath $(TB_DIR)/iss.cpp)
+
+.PHONY: build-single
+build-single: $(TB_SINGLE_BIN)
+
+# Directed assembly tests (per-instruction-class). Add a name here and drop a
+# matching tests/asm/<name>.S to include it in the single-cycle test run.
+ASM_TESTS := arith mem branch
+
+.PHONY: test-single
+test-single: build-single $(addprefix $(BUILD)/asm/,$(addsuffix .hex,$(ASM_TESTS)))
+	@echo "== single-cycle directed asm (lockstep vs ISS) =="
+	@fail=0; for t in $(ASM_TESTS); do \
+	  printf "  %-14s " "$$t"; \
+	  if ./$(TB_SINGLE_BIN) $(BUILD)/asm/$$t.hex >$(BUILD)/$$t.single.log 2>&1; then \
+	    tail -1 $(BUILD)/$$t.single.log; \
+	  else \
+	    echo "FAIL"; cat $(BUILD)/$$t.single.log; fail=1; \
+	  fi; \
+	done; \
+	if [ $$fail -ne 0 ]; then echo "single-cycle: FAILURES"; exit 1; fi; \
+	echo "single-cycle directed: ALL PASS"
 
 # ===========================================================================
 # Clean
