@@ -42,13 +42,28 @@ static void present_mem(Vcore_single* dut, const tb::Memory& mem) {
 
 int main(int argc, char** argv) {
   Verilated::commandArgs(argc, argv);
-  if (argc < 2) {
-    std::fprintf(stderr, "usage: %s <program.hex> [max_instrs]\n", argv[0]);
+
+  // Parse: <program.hex> [max_instrs] [--selfcheck]
+  // --selfcheck enforces the rv32ui pass/fail convention on a0 at halt; the
+  // pure directed asm tests (which leave arbitrary register state) omit it.
+  std::string hex_path;
+  uint64_t max_instrs = 2'000'000ULL;
+  bool selfcheck = false;
+  for (int i = 1; i < argc; ++i) {
+    std::string arg = argv[i];
+    if (arg == "--selfcheck") {
+      selfcheck = true;
+    } else if (hex_path.empty()) {
+      hex_path = arg;
+    } else {
+      max_instrs = std::strtoull(arg.c_str(), nullptr, 0);
+    }
+  }
+  if (hex_path.empty()) {
+    std::fprintf(stderr, "usage: %s <program.hex> [max_instrs] [--selfcheck]\n",
+                 argv[0]);
     return 2;
   }
-  const std::string hex_path = argv[1];
-  const uint64_t max_instrs =
-      (argc >= 3) ? std::strtoull(argv[2], nullptr, 0) : 2'000'000ULL;
 
   // Shared program image: load into TB memory and the ISS.
   tb::Memory mem(kMemBytes);
@@ -61,6 +76,12 @@ int main(int argc, char** argv) {
 
   Vcore_single* dut = new Vcore_single;
   tb::Lockstep lock(&model);
+
+  // DUT-side shadow register file, updated only from the core's commit stream
+  // (never from the ISS). Used to check the rv32ui self-test result code in a0
+  // independently of the golden model, so the suite has an ISS-independent
+  // backstop in addition to lockstep.
+  uint32_t dut_x[32] = {0};
 
   // Reset: hold rst_n low across a couple of edges.
   dut->rst_n = 0;
@@ -104,6 +125,9 @@ int main(int argc, char** argv) {
       }
       ++steps;
 
+      // Update the DUT shadow regfile from the commit (x0 never written).
+      if (c.reg_we && c.rd != 0) dut_x[c.rd] = c.rd_val;
+
       if (is_system) { halted = true; }
 
       // Apply store synchronously: the core presents we/strb/data this cycle.
@@ -126,9 +150,18 @@ int main(int argc, char** argv) {
                   static_cast<unsigned long long>(max_instrs));
       rc = 1;
     } else {
-      std::printf("[tb_single] PASS: %llu instructions, halted; a0=0x%08x\n",
-                  static_cast<unsigned long long>(lock.retired()),
-                  model.reg(10));
+      // rv32ui self-test convention: a0 (x10) == 0 means pass; nonzero encodes
+      // (failing_test_num << 1) | 1. Enforced from the DUT shadow regfile, so a
+      // shared DUT/ISS bug that lockstep cannot see is still caught here.
+      const uint32_t a0 = dut_x[10];
+      if (selfcheck && a0 != 0) {
+        std::printf("[tb_single] FAIL: self-test a0=0x%08x (test #%u failed)\n",
+                    a0, a0 >> 1);
+        rc = 1;
+      } else {
+        std::printf("[tb_single] PASS: %llu instructions, halted; a0=0x%08x\n",
+                    static_cast<unsigned long long>(lock.retired()), a0);
+      }
     }
   }
 
