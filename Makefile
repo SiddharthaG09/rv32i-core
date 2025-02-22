@@ -103,6 +103,15 @@ $(BUILD)/asm/%.elf: $(TEST_DIR)/asm/%.S $(LDLIB)
 	$(RVCC) $(RVARCH) -nostdlib -ffreestanding -Wl,--no-warn-rwx-segments \
 	    -T $(LDLIB) $< -o $@
 
+# rv32ui per-instruction tests use the self-checking macros (need the include
+# dir) and provide their own _start via TEST_SUITE_BEGIN; no crt0.
+$(BUILD)/rv32ui/%.elf: $(TEST_DIR)/rv32ui/%.S $(TEST_DIR)/rv32ui/test_macros.h \
+                       $(TEST_DIR)/rv32ui/scratch.S $(LDLIB)
+	@mkdir -p $(@D)
+	$(RVCC) $(RVARCH) -nostdlib -ffreestanding -I$(TEST_DIR)/rv32ui \
+	    -Wl,--no-warn-rwx-segments -T $(LDLIB) \
+	    $< $(TEST_DIR)/rv32ui/scratch.S -o $@
+
 # A C test is linked with crt0 + libgcc (for __mulsi3 etc.).
 $(BUILD)/c/%.elf: $(TEST_DIR)/c/%.c $(COMMON_DEPS)
 	@mkdir -p $(@D)
@@ -151,6 +160,37 @@ test-single: build-single $(addprefix $(BUILD)/asm/,$(addsuffix .hex,$(ASM_TESTS
 	done; \
 	if [ $$fail -ne 0 ]; then echo "single-cycle: FAILURES"; exit 1; fi; \
 	echo "single-cycle directed: ALL PASS"
+
+# rv32ui per-instruction suite. The full RV32I user-level instruction set.
+RV32UI_TESTS := \
+    add addi sub and andi or ori xor xori \
+    sll slli srl srli sra srai slt slti sltu sltiu \
+    lui auipc \
+    lb lbu lh lhu lw sb sh sw \
+    beq bne blt bge bltu bgeu jal jalr
+
+# Run the rv32ui suite against a given testbench binary.
+#   $(1) = path to TB binary (single or pipeline)
+#   $(2) = label
+define RUN_RV32UI
+	@echo "== rv32ui per-instruction suite ($(2)) =="
+	@fail=0; pass=0; \
+	for t in $(RV32UI_TESTS); do \
+	  if ./$(1) $(BUILD)/rv32ui/$$t.hex --selfcheck >$(BUILD)/rv32ui/$$t.$(2).log 2>&1; then \
+	    pass=$$((pass+1)); \
+	  else \
+	    printf "  %-8s FAIL\n" "$$t"; cat $(BUILD)/rv32ui/$$t.$(2).log; fail=1; \
+	  fi; \
+	done; \
+	echo "  $$pass/$(words $(RV32UI_TESTS)) rv32ui tests passed ($(2))"; \
+	if [ $$fail -ne 0 ]; then exit 1; fi
+endef
+
+RV32UI_HEX := $(addprefix $(BUILD)/rv32ui/,$(addsuffix .hex,$(RV32UI_TESTS)))
+
+.PHONY: test-rv32ui-single
+test-rv32ui-single: build-single $(RV32UI_HEX)
+	$(call RUN_RV32UI,$(TB_SINGLE_BIN),single)
 
 # ===========================================================================
 # Clean
