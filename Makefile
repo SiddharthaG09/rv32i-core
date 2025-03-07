@@ -193,6 +193,32 @@ test-rv32ui-single: build-single $(RV32UI_HEX)
 	$(call RUN_RV32UI,$(TB_SINGLE_BIN),single)
 
 # ===========================================================================
+# Constrained-random instruction streams (vs ISS)
+# ===========================================================================
+# N = number of generated instructions per run (default 150000; retires >100k).
+# SEED = fixed seed for reproducibility (default: time-based, printed).
+N    ?= 150000
+SEED ?=
+RAND_ARGS := --code $(N) $(if $(SEED),--seed $(SEED),)
+
+TB_RAND_SINGLE := $(BUILD)/obj_rand_single/Vcore_single
+
+$(TB_RAND_SINGLE): $(SINGLE_RTL) $(TB_DIR)/tb_random.cpp $(TB_DIR)/iss.cpp \
+                   $(TB_DIR)/rand_gen.h $(TB_DIR)/memory.h $(TB_DIR)/lockstep.h \
+                   $(TB_DIR)/iss.h
+	@mkdir -p $(BUILD)/obj_rand_single
+	$(VERILATOR) -Wall -Wno-fatal -Wno-DECLFILENAME --cc --exe --build -O3 \
+	    -CFLAGS "-O2 -std=c++17 -DDUT_SINGLE -I$(abspath $(TB_DIR))" \
+	    --x-assign 0 --x-initial 0 \
+	    -Mdir $(BUILD)/obj_rand_single --top-module core_single -o Vcore_single \
+	    $(SINGLE_RTL) \
+	    $(abspath $(TB_DIR)/tb_random.cpp) $(abspath $(TB_DIR)/iss.cpp)
+
+.PHONY: random
+random: $(TB_RAND_SINGLE)
+	./$(TB_RAND_SINGLE) $(RAND_ARGS)
+
+# ===========================================================================
 # Clean
 # ===========================================================================
 .PHONY: clean
