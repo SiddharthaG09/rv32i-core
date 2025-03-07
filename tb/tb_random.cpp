@@ -97,8 +97,7 @@ int main(int argc, char** argv) {
     dut->clk = 0;
     present_mem(dut, mem);
 
-    if (dut->halted) { halted = true; break; }
-
+    bool stop = false;
     if (dut->commit_valid) {
       tb::Commit c;
       c.pc        = dut->commit_pc;
@@ -121,13 +120,19 @@ int main(int argc, char** argv) {
         rc = 1;
         break;
       }
-
-      if (dut->dmem_we) {
-        mem.write_word(dut->dmem_addr, dut->dmem_wdata,
-                       static_cast<uint8_t>(dut->dmem_wstrb));
-      }
-      if (is_system) { halted = true; break; }
+      if (is_system) { halted = true; stop = true; }
     }
+
+    // Apply a store presented by the MEM stage THIS cycle, independent of
+    // whether anything retires in WB. In the pipeline the store and the WB
+    // commit are different instructions; gating the store on commit_valid
+    // would silently drop stores on bubble cycles.
+    if (dut->dmem_we) {
+      mem.write_word(dut->dmem_addr, dut->dmem_wdata,
+                     static_cast<uint8_t>(dut->dmem_wstrb));
+    }
+
+    if (stop) break;
 
     dut->clk = 1;
     dut->eval();
