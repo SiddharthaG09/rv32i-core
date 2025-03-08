@@ -60,10 +60,21 @@ endif
 # ===========================================================================
 # Lint
 # ===========================================================================
+# Lint each core under its own top module (the repo has two legitimate tops,
+# core_single and core_pipeline, so a combined lint would hit MULTITOP). Each
+# pass pulls in its full module hierarchy.
+SINGLE_LINT := $(PKG) $(RTL_DIR)/datapath_util.sv $(RTL_DIR)/regfile.sv \
+               $(RTL_DIR)/alu.sv $(RTL_DIR)/imm_gen.sv $(RTL_DIR)/control.sv \
+               $(RTL_DIR)/core_single.sv
+PIPE_LINT   := $(PKG) $(RTL_DIR)/datapath_util.sv $(RTL_DIR)/regfile.sv \
+               $(RTL_DIR)/alu.sv $(RTL_DIR)/imm_gen.sv $(RTL_DIR)/control.sv \
+               $(RTL_DIR)/core_pipeline.sv
+
 .PHONY: lint
 lint:
-	$(VERILATOR) --lint-only -Wall -Wno-DECLFILENAME $(RTL_PRESENT)
-	@echo "[lint] clean"
+	$(VERILATOR) --lint-only -Wall -Wno-DECLFILENAME --top-module core_single $(SINGLE_LINT)
+	$(VERILATOR) --lint-only -Wall -Wno-DECLFILENAME --top-module core_pipeline $(PIPE_LINT)
+	@echo "[lint] clean (both cores)"
 
 # ===========================================================================
 # Smoke test (toolchain proof)
@@ -143,9 +154,10 @@ $(TB_SINGLE_BIN): $(SINGLE_RTL) $(TB_DIR)/tb_single.cpp $(TB_DIR)/iss.cpp \
 .PHONY: build-single
 build-single: $(TB_SINGLE_BIN)
 
-# Directed assembly tests (per-instruction-class). Add a name here and drop a
-# matching tests/asm/<name>.S to include it in the single-cycle test run.
-ASM_TESTS := arith mem branch
+# Directed assembly tests: per-instruction-class plus named pipeline-hazard
+# cases. Add a name here and drop a matching tests/asm/<name>.S to include it.
+ASM_TESTS := arith mem branch \
+             raw_forward load_use branch_flush jalr_target back_to_back_deps
 
 .PHONY: test-single
 test-single: build-single $(addprefix $(BUILD)/asm/,$(addsuffix .hex,$(ASM_TESTS)))
@@ -217,6 +229,63 @@ $(TB_RAND_SINGLE): $(SINGLE_RTL) $(TB_DIR)/tb_random.cpp $(TB_DIR)/iss.cpp \
 .PHONY: random
 random: $(TB_RAND_SINGLE)
 	./$(TB_RAND_SINGLE) $(RAND_ARGS)
+
+# ===========================================================================
+# 5-stage pipeline: lockstep testbench
+# ===========================================================================
+TB_PIPE_BIN := $(BUILD)/obj_pipe/Vcore_pipeline
+PIPE_RTL    := $(PKG) $(RTL_DIR)/datapath_util.sv $(RTL_DIR)/regfile.sv \
+               $(RTL_DIR)/alu.sv $(RTL_DIR)/imm_gen.sv $(RTL_DIR)/control.sv \
+               $(RTL_DIR)/core_pipeline.sv
+
+$(TB_PIPE_BIN): $(PIPE_RTL) $(TB_DIR)/tb_pipeline.cpp $(TB_DIR)/iss.cpp \
+                $(TB_DIR)/iss.h $(TB_DIR)/memory.h $(TB_DIR)/lockstep.h
+	@mkdir -p $(BUILD)/obj_pipe
+	$(VERILATOR) -Wall -Wno-fatal -Wno-DECLFILENAME --cc --exe --build -O3 \
+	    -CFLAGS "-O2 -std=c++17 -I$(abspath $(TB_DIR))" \
+	    --x-assign 0 --x-initial 0 \
+	    -Mdir $(BUILD)/obj_pipe --top-module core_pipeline -o Vcore_pipeline \
+	    $(PIPE_RTL) \
+	    $(abspath $(TB_DIR)/tb_pipeline.cpp) $(abspath $(TB_DIR)/iss.cpp)
+
+.PHONY: build-pipeline
+build-pipeline: $(TB_PIPE_BIN)
+
+.PHONY: test-pipeline
+test-pipeline: build-pipeline $(addprefix $(BUILD)/asm/,$(addsuffix .hex,$(ASM_TESTS)))
+	@echo "== pipeline directed asm (lockstep vs ISS) =="
+	@fail=0; for t in $(ASM_TESTS); do \
+	  printf "  %-14s " "$$t"; \
+	  if ./$(TB_PIPE_BIN) $(BUILD)/asm/$$t.hex >$(BUILD)/$$t.pipe.log 2>&1; then \
+	    tail -1 $(BUILD)/$$t.pipe.log; \
+	  else \
+	    echo "FAIL"; cat $(BUILD)/$$t.pipe.log; fail=1; \
+	  fi; \
+	done; \
+	if [ $$fail -ne 0 ]; then echo "pipeline directed: FAILURES"; exit 1; fi; \
+	echo "pipeline directed: ALL PASS"
+
+.PHONY: test-rv32ui-pipeline
+test-rv32ui-pipeline: build-pipeline $(RV32UI_HEX)
+	$(call RUN_RV32UI,$(TB_PIPE_BIN),pipe)
+
+# Pipeline constrained-random (reuses tb_random with -DDUT_PIPELINE).
+TB_RAND_PIPE := $(BUILD)/obj_rand_pipe/Vcore_pipeline
+
+$(TB_RAND_PIPE): $(PIPE_RTL) $(TB_DIR)/tb_random.cpp $(TB_DIR)/iss.cpp \
+                 $(TB_DIR)/rand_gen.h $(TB_DIR)/memory.h $(TB_DIR)/lockstep.h \
+                 $(TB_DIR)/iss.h
+	@mkdir -p $(BUILD)/obj_rand_pipe
+	$(VERILATOR) -Wall -Wno-fatal -Wno-DECLFILENAME --cc --exe --build -O3 \
+	    -CFLAGS "-O2 -std=c++17 -DDUT_PIPELINE -I$(abspath $(TB_DIR))" \
+	    --x-assign 0 --x-initial 0 \
+	    -Mdir $(BUILD)/obj_rand_pipe --top-module core_pipeline -o Vcore_pipeline \
+	    $(PIPE_RTL) \
+	    $(abspath $(TB_DIR)/tb_random.cpp) $(abspath $(TB_DIR)/iss.cpp)
+
+.PHONY: random-pipeline
+random-pipeline: $(TB_RAND_PIPE)
+	./$(TB_RAND_PIPE) $(RAND_ARGS)
 
 # ===========================================================================
 # Clean
