@@ -288,6 +288,28 @@ random-pipeline: $(TB_RAND_PIPE)
 	./$(TB_RAND_PIPE) $(RAND_ARGS)
 
 # ===========================================================================
+# Umbrella: ISS unit tests + directed asm + rv32ui on BOTH cores, plus a
+# short constrained-random smoke on each (the full >100k runs are `make
+# random` / `make random-pipeline`).
+# ===========================================================================
+.PHONY: test
+test: iss-test \
+      test-single test-rv32ui-single \
+      test-pipeline test-rv32ui-pipeline \
+      random-smoke
+	@echo ""
+	@echo "==================================================="
+	@echo " ALL TESTS PASSED (single-cycle + pipeline)"
+	@echo "==================================================="
+
+# A quick fixed-seed random pass on each core for the default `make test`.
+.PHONY: random-smoke
+random-smoke: $(TB_RAND_SINGLE) $(TB_RAND_PIPE)
+	@echo "== constrained-random smoke (10k, fixed seed) =="
+	@./$(TB_RAND_SINGLE) --code 10000 --seed 0x1234abcd | tail -1
+	@./$(TB_RAND_PIPE)   --code 10000 --seed 0x1234abcd | tail -1
+
+# ===========================================================================
 # Clean
 # ===========================================================================
 .PHONY: clean
