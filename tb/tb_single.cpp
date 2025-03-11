@@ -93,6 +93,7 @@ int main(int argc, char** argv) {
 
   int rc = 0;
   uint64_t steps = 0;
+  uint64_t cycles = 0;   // clock edges executed after reset (for CPI)
   bool halted = false;
 
   while (steps < max_instrs) {
@@ -142,6 +143,7 @@ int main(int argc, char** argv) {
     // Clock edge: advance PC and commit the register write.
     dut->clk = 1;
     dut->eval();
+    ++cycles;
   }
 
   if (rc == 0) {
@@ -159,8 +161,15 @@ int main(int argc, char** argv) {
                     a0, a0 >> 1);
         rc = 1;
       } else {
+        const uint64_t ni = lock.retired();
         std::printf("[tb_single] PASS: %llu instructions, halted; a0=0x%08x\n",
-                    static_cast<unsigned long long>(lock.retired()), a0);
+                    static_cast<unsigned long long>(ni), a0);
+        // Machine-readable CPI line (parsed by the cpi harness).
+        std::printf("CPI single instrs=%llu cycles=%llu cpi=%.4f\n",
+                    static_cast<unsigned long long>(ni),
+                    static_cast<unsigned long long>(cycles),
+                    ni ? static_cast<double>(cycles) / static_cast<double>(ni)
+                       : 0.0);
       }
     }
   }
