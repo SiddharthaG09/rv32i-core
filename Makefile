@@ -310,6 +310,33 @@ random-smoke: $(TB_RAND_SINGLE) $(TB_RAND_PIPE)
 	@./$(TB_RAND_PIPE)   --code 10000 --seed 0x1234abcd | tail -1
 
 # ===========================================================================
+# CPI measurement: C benchmarks on both cores
+# ===========================================================================
+CPI_BENCHES := fib memcpy sieve
+CPI_HEX := $(addprefix $(BUILD)/c/,$(addsuffix .hex,$(CPI_BENCHES)))
+
+.PHONY: cpi
+cpi: build-single build-pipeline $(CPI_HEX)
+	@echo "== CPI: C benchmarks (riscv64-elf-gcc -O2, rv32i/ilp32) =="
+	@echo "   (cyc_ratio = pipe_cycles / single_cycles; >1 since the pipeline"
+	@echo "    trades higher CPI for a much shorter critical path -- see SYNTH.md"
+	@echo "    for Fmax, where time = cycles x clock period decides real speed.)"
+	@printf "%-10s %12s %12s %8s %12s %8s %10s\n" \
+	    bench s_instrs s_cycles s_cpi p_cycles p_cpi cyc_ratio
+	@for b in $(CPI_BENCHES); do \
+	  sl=$$(./$(TB_SINGLE_BIN) $(BUILD)/c/$$b.hex | grep '^CPI single'); \
+	  pl=$$(./$(TB_PIPE_BIN)   $(BUILD)/c/$$b.hex | grep '^CPI pipeline'); \
+	  si=$$(echo "$$sl" | sed -n 's/.*instrs=\([0-9]*\).*/\1/p'); \
+	  sc=$$(echo "$$sl" | sed -n 's/.*cycles=\([0-9]*\).*/\1/p'); \
+	  scpi=$$(echo "$$sl" | sed -n 's/.*cpi=\([0-9.]*\).*/\1/p'); \
+	  pc=$$(echo "$$pl" | sed -n 's/.*cycles=\([0-9]*\).*/\1/p'); \
+	  pcpi=$$(echo "$$pl" | sed -n 's/.*cpi=\([0-9.]*\).*/\1/p'); \
+	  ratio=$$(awk "BEGIN{printf \"%.2fx\", $$pc/$$sc}"); \
+	  printf "%-10s %12s %12s %8s %12s %8s %10s\n" \
+	    "$$b" "$$si" "$$sc" "$$scpi" "$$pc" "$$pcpi" "$$ratio"; \
+	done
+
+# ===========================================================================
 # Clean
 # ===========================================================================
 .PHONY: clean
