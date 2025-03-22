@@ -337,6 +337,19 @@ cpi: build-single build-pipeline $(CPI_HEX)
 	done
 
 # ===========================================================================
+# yosys generic synthesis (both cores) -> docs/SYNTH.md
+# ===========================================================================
+# Requires sv2v (SystemVerilog -> Verilog-2005) since yosys 0.66 lacks SV
+# package support. Install with: HOMEBREW_NO_AUTO_UPDATE=1 brew install sv2v
+.PHONY: synth
+synth:
+	@command -v sv2v >/dev/null || { \
+	  echo "synth needs sv2v: HOMEBREW_NO_AUTO_UPDATE=1 brew install sv2v"; \
+	  exit 1; }
+	@mkdir -p $(BUILD)/synth docs
+	bash synth/run_synth.sh $(BUILD) $(RTL_DIR) docs/SYNTH.md
+
+# ===========================================================================
 # Clean
 # ===========================================================================
 .PHONY: clean
